@@ -123,3 +123,100 @@
     window.addEventListener("scroll", onScroll, { passive: true }); onScroll();
   }
 })();
+
+/* PDF viewer — robust on phone + desktop via pdf.js (lazy-loaded) */
+(function () {
+  "use strict";
+  var viewer = document.getElementById("pdfviewer");
+  if (!viewer) return;
+  var titleEl = viewer.querySelector(".pdfv-title");
+  var openEl  = viewer.querySelector(".pdfv-open");
+  var pagesEl = viewer.querySelector(".pdfv-pages");
+  var msgEl   = viewer.querySelector(".pdfv-msg");
+  var scrollEl= viewer.querySelector(".pdfv-scroll");
+  var closeBtn= viewer.querySelector(".pdfv-close");
+  var VER = "3.11.174", ready = null, io = null;
+
+  function isPdf(a){
+    var h = (a.getAttribute("href") || "").split("#")[0].split("?")[0];
+    try { h = decodeURIComponent(h); } catch (e) {}
+    return /\.pdf$/i.test(h);
+  }
+  document.addEventListener("click", function (e){
+    var a = e.target.closest && e.target.closest("a[href]");
+    if (!a || a.closest("#pdfviewer") || !isPdf(a)) return;
+    e.preventDefault();
+    openPdf(a.getAttribute("href"), (a.textContent || "Document").trim());
+  });
+  function loadLib(){
+    if (window.pdfjsLib) return Promise.resolve();
+    if (ready) return ready;
+    ready = new Promise(function (res, rej){
+      var s = document.createElement("script");
+      s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/" + VER + "/pdf.min.js";
+      s.onload = function (){
+        try { window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/" + VER + "/pdf.worker.min.js"; } catch (e) {}
+        res();
+      };
+      s.onerror = function (){ rej(new Error("load")); };
+      document.head.appendChild(s);
+    });
+    return ready;
+  }
+  function clear(){ if (io){ io.disconnect(); io = null; } pagesEl.innerHTML = ""; msgEl.textContent = ""; }
+  function openPdf(url, title){
+    titleEl.textContent = title;
+    openEl.setAttribute("href", url);
+    clear();
+    viewer.classList.add("open");
+    viewer.setAttribute("aria-hidden", "false");
+    document.body.style.overflow = "hidden";
+    loadLib().then(function (){ return render(url); }).catch(function (){
+      msgEl.innerHTML = "Inline preview isn’t available here. Use <b>Open / download</b> above to open the PDF.";
+    });
+  }
+  function render(url){
+    var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    return window.pdfjsLib.getDocument(url).promise.then(function (pdf){
+      io = new IntersectionObserver(function (ents){
+        ents.forEach(function (en){
+          if (en.isIntersecting){ var d = en.target; io.unobserve(d); draw(pdf, +d.dataset.page, d, dpr); }
+        });
+      }, { root: scrollEl, rootMargin: "800px 0px" });
+      var chain = Promise.resolve();
+      for (var i = 1; i <= pdf.numPages; i++){
+        (function (p){
+          chain = chain.then(function (){
+            return pdf.getPage(p).then(function (page){
+              var vp = page.getViewport({ scale: 1 });
+              var d = document.createElement("div");
+              d.className = "pdfv-page"; d.dataset.page = p;
+              d.style.aspectRatio = (vp.width / vp.height).toFixed(4);
+              pagesEl.appendChild(d); io.observe(d);
+            });
+          });
+        })(i);
+      }
+      return chain;
+    });
+  }
+  function draw(pdf, num, d, dpr){
+    pdf.getPage(num).then(function (page){
+      var cw = d.clientWidth || pagesEl.clientWidth || 700;
+      var base = page.getViewport({ scale: 1 });
+      var vp = page.getViewport({ scale: (cw / base.width) * dpr });
+      var c = document.createElement("canvas");
+      c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      c.style.width = "100%"; d.appendChild(c);
+      page.render({ canvasContext: c.getContext("2d"), viewport: vp });
+    });
+  }
+  function close(){
+    viewer.classList.remove("open"); viewer.setAttribute("aria-hidden", "true");
+    document.body.style.overflow = ""; clear();
+  }
+  closeBtn.addEventListener("click", close);
+  viewer.addEventListener("click", function (e){ if (e.target === viewer) close(); });
+  document.addEventListener("keydown", function (e){ if (e.key === "Escape" && viewer.classList.contains("open")) close(); });
+})();

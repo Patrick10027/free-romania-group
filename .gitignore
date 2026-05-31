@@ -2,3 +2,5 @@ download-failures.txt
 Thumbs.db
 .DS_Store
 desktop.ini
+_backup/
+*.zip
